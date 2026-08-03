@@ -70,6 +70,7 @@ func main() {
 	transactionRepo := repository.NewTransactionRepository(db)
 	ledgerRepo := repository.NewLedgerRepository(db)
 	settlementRepo := repository.NewSettlementRepository(db)
+	OTPRepo := repository.NewOTPRepository(redisClient)
 
 	seedExternalPayoutAccount(accountRepo)
 
@@ -79,7 +80,8 @@ func main() {
 	cardService := service.NewCardService(cardRepo, accountRepo)
 	merchantService := service.NewMerchantService(merchantRepo, accountRepo)
 	orderService := service.NewOrderService(orderRepo, merchantRepo, sessionRepo)
-	authorizationService := service.NewAuthorizationService(db, orderRepo, cardRepo, accountRepo, transactionRepo, merchantRepo)
+	otpService := service.NewOTPService(OTPRepo)
+	authorizationService := service.NewAuthorizationService(db, orderRepo, cardRepo, accountRepo, transactionRepo, merchantRepo, otpService)
 	ledgerService := service.NewLedgerService(ledgerRepo)
 	settlementService := service.NewSettlementService(db, settlementRepo, ledgerService, merchantRepo)
 

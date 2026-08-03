@@ -60,6 +60,7 @@ func New(
 	r.POST("/orders", orderH.CreateOrder)
 	r.POST("/checkout/:order_id", checkoutH.OpenCheckout)
 	r.POST("/payments/authorize", paymentH.Authorize)
-
+	r.POST("/payments/authorize", paymentH.Authorize)
+	r.POST("/payments/confirm-otp", paymentH.ConfirmOTP)
 	return r
 }

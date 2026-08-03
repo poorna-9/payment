@@ -21,7 +21,7 @@ type AuthorizeRequest struct {
 	ExpiryYear  int    `json:"expiry_year"`
 }
 
-func (h *PaymentHandler) Authorize(c *gin.Context) {
+func (h *PaymentHandler) AuthorizePayment(c *gin.Context) {
 	var req AuthorizeRequest
 	err := c.ShouldBindJSON(&req)
 	if err != nil {

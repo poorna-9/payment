@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html>
+<head><meta charset="UTF-8"><title>Checkout</title></head>
+<body>
+	<h2 id="amount-heading">Pay</h2>
+
+	<form id="card-form">
+		<input type="text" id="card_number" placeholder="Card number" maxlength="16" required>
+		<input type="text" id="cvv" placeholder="CVV" maxlength="3" required>
+		<input type="number" id="expiry_month" placeholder="MM" min="1" max="12" required>
+		<input type="number" id="expiry_year" placeholder="YYYY" required>
+		<button type="submit">Continue</button>
+	</form>
+
+	<form id="otp-form" style="display:none">
+		<p>Enter the OTP sent to your registered number</p>
+		<input type="text" id="otp_code" placeholder="6-digit OTP" maxlength="6" required>
+		<button type="submit">Confirm payment</button>
+	</form>
+
+	<p id="result"></p>
+
+<script>
+const params = new URLSearchParams(window.location.search);
+const orderId = params.get("order_id");
+const sessionId = params.get("session_id");
+let otpReference = null;
+
+async function openCheckout() {
+	const res = await fetch(`/checkout/${orderId}`, {
+		method: "POST",
+		headers: {"Content-Type": "application/json"},
+		body: JSON.stringify({session_id: sessionId})
+	});
+	const data = await res.json();
+	if (!res.ok) {
+		document.body.innerHTML = "<p>" + (data.error || "Unable to load checkout") + "</p>";
+		return;
+	}
+	document.getElementById("amount-heading").innerText =
+		"Pay " + (data.amount_cents / 100).toFixed(2) + " " + data.currency;
+}
+openCheckout();
+
+document.getElementById("card-form").addEventListener("submit", async (e) => {
+	e.preventDefault();
+	const res = await fetch("/payments/authorize", {
+		method: "POST",
+		headers: {"Content-Type": "application/json"},
+		body: JSON.stringify({
+			order_id: orderId,
+			card_number: document.getElementById("card_number").value,
+			cvv: document.getElementById("cvv").value,
+			expiry_month: parseInt(document.getElementById("expiry_month").value),
+			expiry_year: parseInt(document.getElementById("expiry_year").value)
+		})
+	});
+	const data = await res.json();
+	if (!res.ok || data.status === "DECLINED") {
+		document.getElementById("result").innerText = "Declined: " + (data.error || data.reason);
+		return;
+	}
+	if (data.status === "OTP_REQUIRED") {
+		otpReference = data.otp_reference;
+		document.getElementById("card-form").style.display = "none";
+		document.getElementById("otp-form").style.display = "block";
+	}
+});
+
+document.getElementById("otp-form").addEventListener("submit", async (e) => {
+	e.preventDefault();
+	const res = await fetch("/payments/confirm-otp", {
+		method: "POST",
+		headers: {"Content-Type": "application/json"},
+		body: JSON.stringify({
+			otp_reference: otpReference,
+			code: document.getElementById("otp_code").value
+		})
+	});
+	const data = await res.json();
+	if (!res.ok) {
+		document.getElementById("result").innerText = "Error: " + data.error;
+		return;
+	}
+	document.getElementById("result").innerText =
+		"Payment " + data.status + " (payment_id: " + data.payment_id + ")";
+});
+</script>
+</body>
+</html>

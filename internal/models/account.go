@@ -19,4 +19,5 @@ type Account struct {
 	BranchID     string `json:"branch_id"`
 	OwnerName    string `json:"owner_name"`
 	BalanceCents int64  `json:"balance_cents"`
+	PhoneNumber  string
 }

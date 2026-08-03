@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"fmt"
 	"time"
 
@@ -19,6 +20,7 @@ type AuthorizationService struct {
 	accountRepo     *repository.AccountRepository
 	transactionRepo *repository.TransactionRepository
 	merchantRepo    *repository.MerchantRepository
+	otpService      *OTPService
 }
 
 func NewAuthorizationService(
@@ -28,8 +30,9 @@ func NewAuthorizationService(
 	accountRepo *repository.AccountRepository,
 	transactionRepo *repository.TransactionRepository,
 	merchantRepo *repository.MerchantRepository,
+	otpService *OTPService,
 ) *AuthorizationService {
-	return &AuthorizationService{db, orderRepo, cardRepo, accountRepo, transactionRepo, merchantRepo}
+	return &AuthorizationService{db, orderRepo, cardRepo, accountRepo, transactionRepo, merchantRepo, otpService}
 }
 
 type AuthorizeRequest struct {
@@ -41,11 +44,14 @@ type AuthorizeRequest struct {
 }
 
 type AuthorizeResult struct {
-	PaymentID string
-	OrderID   string
-	Status    models.TxStatus
-	Reason    string
+	PaymentID    string
+	OrderID      string
+	Status       models.TxStatus
+	Reason       string
+	OTPReference string
 }
+
+const TxOTPRequired models.TxStatus = "OTP_REQUIRED"
 
 func (s *AuthorizationService) Authorize(req AuthorizeRequest) (*AuthorizeResult, error) {
 	order, err := s.orderRepo.GetOrderByID(req.OrderID)
@@ -58,9 +64,9 @@ func (s *AuthorizationService) Authorize(req AuthorizeRequest) (*AuthorizeResult
 
 	detectedNetwork := network.DetectNetwork(req.CardNumber)
 	if detectedNetwork != models.NetworkOurs {
-		return s.decline(order, req.CardNumber, detectedNetwork,
-			fmt.Sprintf("unsupported card network (%s) — only our network is live currently", detectedNetwork))
+		// return s.authorizeExternal(order, req, detectedNetwork)
 	}
+
 	card, err := s.cardRepo.GetCardByNumber(req.CardNumber)
 	if err != nil {
 		return s.decline(order, req.CardNumber, detectedNetwork, "card not found")
@@ -78,12 +84,55 @@ func (s *AuthorizationService) Authorize(req AuthorizeRequest) (*AuthorizeResult
 	if account.BalanceCents < order.AmountCents {
 		return s.decline(order, card.Number, detectedNetwork, "insufficient funds")
 	}
+	if account.PhoneNumber == "" {
+		return s.decline(order, card.Number, detectedNetwork, "no registered phone number for otp")
+	}
+
+	reference, err := s.otpService.GenerateAndSend(context.Background(), account.PhoneNumber, order.ID, card.Number)
+	if err != nil {
+		return nil, fmt.Errorf("send otp: %w", err)
+	}
+
+	return &AuthorizeResult{
+		OrderID:      order.ID,
+		Status:       TxOTPRequired,
+		OTPReference: reference,
+	}, nil
+}
+
+func (s *AuthorizationService) ConfirmPayment(ctx context.Context, otpReference, code string) (*AuthorizeResult, error) {
+	data, err := s.otpService.Verify(ctx, otpReference, code)
+	if err != nil {
+		return nil, err
+	}
+
+	order, err := s.orderRepo.GetOrderByID(data.OrderID)
+	if err != nil {
+		return nil, fmt.Errorf("order not found: %w", err)
+	}
+	if order.Status != models.OrderCreated {
+		return nil, fmt.Errorf("order %s is not payable (status=%s)", order.ID, order.Status)
+	}
+
+	card, err := s.cardRepo.GetCardByNumber(data.CardNumber)
+	if err != nil {
+		return nil, fmt.Errorf("card not found: %w", err)
+	}
+	account, err := s.accountRepo.GetAccountByID(card.AccountID)
+	if err != nil {
+		return nil, fmt.Errorf("account not found: %w", err)
+	}
+	if account.BalanceCents < order.AmountCents {
+		return s.decline(order, card.Number, card.Network, "insufficient funds")
+	}
 	merchant, err := s.merchantRepo.GetMerchantByID(order.MerchantID)
 	if err != nil {
 		return nil, fmt.Errorf("merchant not found: %w", err)
 	}
+
 	paymentID := "pay_" + randomHex(8)
 	now := time.Now()
+
 	err = s.db.Transaction(func(tx *gorm.DB) error {
 		err := tx.Model(&models.Account{}).
 			Where("id = ?", account.ID).
@@ -125,7 +174,7 @@ func (s *AuthorizationService) Authorize(req AuthorizeRequest) (*AuthorizeResult
 			MerchantID:  merchant.ID,
 			AmountCents: order.AmountCents,
 			Status:      models.TxApproved,
-			Network:     detectedNetwork,
+			Network:     card.Network,
 			CreatedAt:   now,
 		}
 		if err := tx.Create(payment).Error; err != nil {
@@ -139,7 +188,7 @@ func (s *AuthorizationService) Authorize(req AuthorizeRequest) (*AuthorizeResult
 		return nil
 	})
 	if err != nil {
-		return nil, fmt.Errorf("authorize: %w", err)
+		return nil, fmt.Errorf("confirm payment: %w", err)
 	}
 	return &AuthorizeResult{PaymentID: paymentID, OrderID: order.ID, Status: models.TxApproved}, nil
 }
