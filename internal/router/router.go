@@ -58,6 +58,7 @@ func New(
 
 	r.POST("/merchants", merchantH.RegisterMerchant)
 	r.POST("/orders", orderH.CreateOrder)
+	r.GET("/orders/:order_id", orderH.GetOrderStatus)
 	r.POST("/checkout/:order_id", checkoutH.OpenCheckout)
 	r.POST("/payments/authorize", paymentH.Authorize)
 	r.POST("/payments/authorize", paymentH.Authorize)

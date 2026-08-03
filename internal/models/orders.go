@@ -18,4 +18,5 @@ type Order struct {
 	Receipt     string
 	Status      OrderStatus
 	CreatedAt   time.Time
+	CallbackURL string
 }

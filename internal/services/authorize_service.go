@@ -49,6 +49,7 @@ type AuthorizeResult struct {
 	Status       models.TxStatus
 	Reason       string
 	OTPReference string
+	RedirectURL  string
 }
 
 const TxOTPRequired models.TxStatus = "OTP_REQUIRED"
@@ -190,7 +191,22 @@ func (s *AuthorizationService) ConfirmPayment(ctx context.Context, otpReference,
 	if err != nil {
 		return nil, fmt.Errorf("confirm payment: %w", err)
 	}
-	return &AuthorizeResult{PaymentID: paymentID, OrderID: order.ID, Status: models.TxApproved}, nil
+	signature := signPaymentResult(order.ID, paymentID, models.TxApproved, merchant.SecretKey)
+	redirectURL := fmt.Sprintf("%s?order_id=%s&payment_id=%s&status=%s&signature=%s",
+		order.CallbackURL, order.ID, paymentID, models.TxApproved, signature)
+
+	sendPaymentWebhook(merchant.WebhookURL, WebhookEvent{
+		Event:       "payment.approved",
+		OrderID:     order.ID,
+		PaymentID:   paymentID,
+		Status:      models.TxApproved,
+		AmountCents: order.AmountCents,
+		Currency:    order.Currency,
+		Signature:   signature,
+		CreatedAt:   now,
+	})
+
+	return &AuthorizeResult{PaymentID: paymentID, OrderID: order.ID, Status: models.TxApproved, RedirectURL: redirectURL}, nil
 }
 
 func (s *AuthorizationService) decline(order *models.Order, cardNumber string, net models.Network, reason string) (*AuthorizeResult, error) {
@@ -207,10 +223,31 @@ func (s *AuthorizationService) decline(order *models.Order, cardNumber string, n
 		CreatedAt:   time.Now(),
 	}
 	_ = s.transactionRepo.CreateTransaction(txRecord)
+
+	var redirectURL string
+	if merchant, merr := s.merchantRepo.GetMerchantByID(order.MerchantID); merr == nil {
+		signature := signPaymentResult(order.ID, paymentID, models.TxDeclined, merchant.SecretKey)
+		redirectURL = fmt.Sprintf("%s?order_id=%s&payment_id=%s&status=%s&signature=%s",
+			order.CallbackURL, order.ID, paymentID, models.TxDeclined, signature)
+
+		sendPaymentWebhook(merchant.WebhookURL, WebhookEvent{
+			Event:       "payment.declined",
+			OrderID:     order.ID,
+			PaymentID:   paymentID,
+			Status:      models.TxDeclined,
+			AmountCents: order.AmountCents,
+			Currency:    order.Currency,
+			Reason:      reason,
+			Signature:   signature,
+			CreatedAt:   txRecord.CreatedAt,
+		})
+	}
+
 	return &AuthorizeResult{
-		PaymentID: paymentID,
-		OrderID:   order.ID,
-		Status:    models.TxDeclined,
-		Reason:    reason,
+		PaymentID:   paymentID,
+		OrderID:     order.ID,
+		Status:      models.TxDeclined,
+		Reason:      reason,
+		RedirectURL: redirectURL,
 	}, nil
 }

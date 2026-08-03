@@ -29,7 +29,7 @@ type CreateOrderResult struct {
 	SessionID string
 }
 
-func (s *OrderService) CreateOrder(ctx context.Context, apiKey, apiSecret string, amountCents int64, currency, receipt string) (*CreateOrderResult, error) {
+func (s *OrderService) CreateOrder(ctx context.Context, apiKey, apiSecret string, amountCents int64, currency, receipt, callbackURL string) (*CreateOrderResult, error) {
 	merchant, err := s.merchantRepo.GetMerchantByAPIKey(apiKey)
 	if err != nil {
 		return nil, errors.New("invalid api key")
@@ -40,6 +40,9 @@ func (s *OrderService) CreateOrder(ctx context.Context, apiKey, apiSecret string
 	if amountCents <= 0 {
 		return nil, fmt.Errorf("amount must be positive")
 	}
+	if callbackURL == "" {
+		return nil, errors.New("callback_url is required")
+	}
 
 	order := &models.Order{
 		ID:          "order_" + randomHex(10),
@@ -47,6 +50,7 @@ func (s *OrderService) CreateOrder(ctx context.Context, apiKey, apiSecret string
 		AmountCents: amountCents,
 		Currency:    currency,
 		Receipt:     receipt,
+		CallbackURL: callbackURL,
 		Status:      models.OrderCreated,
 		CreatedAt:   time.Now(),
 	}

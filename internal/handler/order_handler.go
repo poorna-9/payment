@@ -19,6 +19,7 @@ type CreateOrderRequest struct {
 	AmountCents int64  `json:"amount_cents"`
 	Currency    string `json:"currency"`
 	Receipt     string `json:"receipt"`
+	CallbackURL string `json:"callback_url"`
 }
 
 func (h *OrderHandler) CreateOrder(c *gin.Context) {
@@ -29,7 +30,7 @@ func (h *OrderHandler) CreateOrder(c *gin.Context) {
 		return
 	}
 
-	result, newerr := h.orderService.CreateOrder(c.Request.Context(), req.APIKey, req.APISecret, req.AmountCents, req.Currency, req.Receipt)
+	result, newerr := h.orderService.CreateOrder(c.Request.Context(), req.APIKey, req.APISecret, req.AmountCents, req.Currency, req.Receipt, req.CallbackURL)
 	if newerr != nil {
 		c.JSON(400, gin.H{"error": newerr.Error()})
 		return
@@ -41,5 +42,23 @@ func (h *OrderHandler) CreateOrder(c *gin.Context) {
 		"amount_cents": result.Order.AmountCents,
 		"currency":     result.Order.Currency,
 		"status":       result.Order.Status,
+	})
+}
+
+func (h *OrderHandler) GetOrderStatus(c *gin.Context) {
+	orderID := c.Param("order_id")
+
+	order, err := h.orderService.GetOrder(orderID)
+	if err != nil {
+		c.JSON(404, gin.H{"error": "order not found"})
+		return
+	}
+
+	c.JSON(200, gin.H{
+		"order_id":     order.ID,
+		"status":       order.Status,
+		"amount_cents": order.AmountCents,
+		"currency":     order.Currency,
+		"receipt":      order.Receipt,
 	})
 }
